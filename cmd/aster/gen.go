@@ -48,7 +48,7 @@ func init() {
 	genCmd.Flags().StringVarP(&outputPath, "output-path", "o", "./stereogram.png", "The output path of the generated stereogram, can be a .png or .gif (png must have only one-frame inputs)")
 	genCmd.Flags().IntVarP(&hintDx, "hint-width", "x", 0, "Hint for the x dimension of the output, do not need to specify if it can be inferred")
 	genCmd.Flags().IntVarP(&hintDy, "hint-height", "y", 0, "Hint for the y dimension of the output, do not need to specify if it can be inferred")
-	genCmd.Flags().IntVarP(&hintDt, "hint-frames", "f", 1, "Hint for the t dimension of the output, do not need to specify if it can be inferred")
+	genCmd.Flags().IntVarP(&hintDt, "hint-frames", "f", 0, "Hint for the t dimension of the output, do not need to specify if it can be inferred")
 	genCmd.Flags().IntVarP(&hintDr, "hint-repeat-width", "r", 0, "Hint for the repeat dimension of the output, do not need to specify if it can be inferred")
 	genCmd.Flags().IntVarP(&pixelShift, "pixel-shift", "p", 8, "How far at maximum can a pixel be moved")
 	genCmd.Flags().BoolVarP(&invertDepth, "invert-depth", "i", false, "Should the depth map be inverted")
@@ -105,18 +105,13 @@ func setDepthValues(constraints *stereogram.DimensionsConstraints) error {
 	if strings.HasPrefix(depthData, ":") {
 		return nil
 	}
-	f, err := os.Open(depthData)
+	imgs, err := loadImages(depthData)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	img, _, err := image.Decode(f)
-	if err != nil {
-		return err
-	}
-	constraints.DepthWidth = img.Bounds().Dx()
-	constraints.DepthHeight = img.Bounds().Dy()
-	constraints.DepthFrames = 1
+	constraints.DepthWidth = imgs[0].Bounds().Dx()
+	constraints.DepthHeight = imgs[0].Bounds().Dy()
+	constraints.DepthFrames = len(imgs)
 	return nil
 }
 
@@ -124,18 +119,13 @@ func setColorValues(constraints *stereogram.DimensionsConstraints) error {
 	if strings.HasPrefix(colorData, ":") {
 		return nil
 	}
-	f, err := os.Open(colorData)
+	imgs, err := loadImages(colorData)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	img, _, err := image.Decode(f)
-	if err != nil {
-		return err
-	}
-	constraints.ColorWidth = img.Bounds().Dx()
-	constraints.ColorHeight = img.Bounds().Dy()
-	constraints.ColorFrames = 1
+	constraints.ColorWidth = imgs[0].Bounds().Dx()
+	constraints.ColorHeight = imgs[0].Bounds().Dy()
+	constraints.ColorFrames = len(imgs)
 	return nil
 }
 
@@ -157,16 +147,11 @@ func loadColor(instructions stereogram.TilingInstructions) (stereogram.Source[co
 			return nil, err
 		}
 	} else {
-		f, err := os.Open(colorData)
+		imgs, err := loadImages(colorData)
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
-		img, _, err := image.Decode(f)
-		if err != nil {
-			return nil, err
-		}
-		src, err = stereogram.NewImagesSource(img)
+		src, err = stereogram.NewImagesSource(imgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -192,16 +177,11 @@ func loadDepth(instructions stereogram.TilingInstructions) (stereogram.Source[fl
 			return nil, err
 		}
 	} else {
-		f, err := os.Open(depthData)
+		imgs, err := loadImages(depthData)
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
-		img, _, err := image.Decode(f)
-		if err != nil {
-			return nil, err
-		}
-		srcColor, err := stereogram.NewImagesSource(img)
+		srcColor, err := stereogram.NewImagesSource(imgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -262,4 +242,50 @@ func saveGIF(frames []image.Image, delay int) error {
 	}
 	defer f.Close()
 	return gif.EncodeAll(f, g)
+}
+
+func loadImages(filename string) ([]image.Image, error) {
+	switch filepath.Ext(filename) {
+	case ".png":
+		return loadFlatImage(filename)
+	case ".gif":
+		return loadGIF(filename)
+	default:
+		return nil, fmt.Errorf("unrecognised input file type %s", filepath.Ext(filename))
+	}
+}
+
+func loadFlatImage(filename string) ([]image.Image, error) {
+	f, err := os.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	img, _, err := image.Decode(f)
+	if err != nil {
+		return nil, err
+	}
+
+	return []image.Image{img}, nil
+}
+
+func loadGIF(filename string) ([]image.Image, error) {
+	f, err := os.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	g, err := gif.DecodeAll(f)
+	if err != nil {
+		return nil, err
+	}
+
+	frames := make([]image.Image, len(g.Image))
+	for i, frame := range g.Image {
+		frames[i] = frame
+	}
+
+	return frames, nil
 }
