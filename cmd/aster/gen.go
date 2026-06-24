@@ -25,7 +25,7 @@ var invertDepth bool
 var genCmd = &cobra.Command{
 	Use:   "gen",
 	Short: "Create a new autostereogram",
-	Long:  "Create a new autostereogram, using the provided flags to either load or generate the color and depth maps",
+	Long:  "Create a new autostereogram, using the provided flags to either load or generate the color and depth maps. Output dimensions will be inferred from the input where possible, but when not possible you may have to specify x, y, r, and t to help the command with the output dimensions.",
 	Args:  cobra.ExactArgs(0),
 	Run: func(cmd *cobra.Command, args []string) {
 		err := newCmdRun()
