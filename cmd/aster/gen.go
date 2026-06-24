@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/color/palette"
+	"image/draw"
+	"image/gif"
 	"image/png"
 	"os"
+	"path/filepath"
 	"stereogram"
 	"strings"
 
@@ -22,6 +26,8 @@ var hintDt int
 var hintDr int
 var pixelShift int
 var invertDepth bool
+var fixNoise bool
+var frameDelay int
 var genCmd = &cobra.Command{
 	Use:   "gen",
 	Short: "Create a new autostereogram",
@@ -37,15 +43,17 @@ var genCmd = &cobra.Command{
 }
 
 func init() {
-	genCmd.Flags().StringVarP(&colorData, "color", "c", ":noise-grey", "The color data to use for the image, can be either a path or one of :noise-grey, :noise-rgb, :noise-bw")
-	genCmd.Flags().StringVarP(&depthData, "depth", "d", ":circle", "The depth data to use for the image, can be either a path or one of :circle, :square")
-	genCmd.Flags().StringVarP(&outputPath, "output", "o", "./stereogram.png", "The output path of the generated stereogram, can be a .png or .gif (png must have only one-frame inputs)")
-	genCmd.Flags().IntVarP(&hintDx, "hint-x", "x", 0, "Hint for the x dimension of the output, do not need to specify if it can be inferred")
-	genCmd.Flags().IntVarP(&hintDy, "hint-y", "y", 0, "Hint for the y dimension of the output, do not need to specify if it can be inferred")
-	genCmd.Flags().IntVarP(&hintDt, "hint-t", "t", 1, "Hint for the t dimension of the output, do not need to specify if it can be inferred")
-	genCmd.Flags().IntVarP(&hintDr, "hint-r", "r", 0, "Hint for the repeat dimension of the output, do not need to specify if it can be inferred")
+	genCmd.Flags().StringVarP(&colorData, "color-source", "c", ":noise-grey", "The color data to use for the image, can be either a path or one of :noise-grey, :noise-rgb, :noise-bw")
+	genCmd.Flags().StringVarP(&depthData, "depth-source", "d", ":circle", "The depth data to use for the image, can be either a path or one of :circle, :square")
+	genCmd.Flags().StringVarP(&outputPath, "output-path", "o", "./stereogram.png", "The output path of the generated stereogram, can be a .png or .gif (png must have only one-frame inputs)")
+	genCmd.Flags().IntVarP(&hintDx, "hint-width", "x", 0, "Hint for the x dimension of the output, do not need to specify if it can be inferred")
+	genCmd.Flags().IntVarP(&hintDy, "hint-height", "y", 0, "Hint for the y dimension of the output, do not need to specify if it can be inferred")
+	genCmd.Flags().IntVarP(&hintDt, "hint-frames", "f", 1, "Hint for the t dimension of the output, do not need to specify if it can be inferred")
+	genCmd.Flags().IntVarP(&hintDr, "hint-repeat-width", "r", 0, "Hint for the repeat dimension of the output, do not need to specify if it can be inferred")
 	genCmd.Flags().IntVarP(&pixelShift, "pixel-shift", "p", 8, "How far at maximum can a pixel be moved")
-	genCmd.Flags().BoolVarP(&invertDepth, "invert", "i", false, "Should the depth map be inverted")
+	genCmd.Flags().BoolVarP(&invertDepth, "invert-depth", "i", false, "Should the depth map be inverted")
+	genCmd.Flags().BoolVarP(&fixNoise, "fix-noise", "n", false, "Should the generated noise stay consistent even over multiple frames")
+	genCmd.Flags().IntVarP(&frameDelay, "frame-time", "t", 15, "If rendering more than one frame, how long should one frame take")
 	rootCmd.AddCommand(genCmd)
 }
 
@@ -137,11 +145,11 @@ func loadColor(instructions stereogram.TilingInstructions) (stereogram.Source[co
 	if strings.HasPrefix(colorData, ":") {
 		switch colorData {
 		case ":noise-rgb":
-			src, err = stereogram.NewRandomPixelsSource(instructions.ResultingDimensions.Period, instructions.ResultingDimensions.Height, instructions.ResultingDimensions.Frames, stereogram.FillFullColor)
+			src, err = stereogram.NewRandomPixelsSource(instructions.ResultingDimensions.Period, instructions.ResultingDimensions.Height, instructions.ResultingDimensions.Frames, stereogram.FillFullColor, !fixNoise)
 		case ":noise-grey", ":noise-gray":
-			src, err = stereogram.NewRandomPixelsSource(instructions.ResultingDimensions.Period, instructions.ResultingDimensions.Height, instructions.ResultingDimensions.Frames, stereogram.FillGreyscale)
+			src, err = stereogram.NewRandomPixelsSource(instructions.ResultingDimensions.Period, instructions.ResultingDimensions.Height, instructions.ResultingDimensions.Frames, stereogram.FillGreyscale, !fixNoise)
 		case ":noise-bw":
-			src, err = stereogram.NewRandomPixelsSource(instructions.ResultingDimensions.Period, instructions.ResultingDimensions.Height, instructions.ResultingDimensions.Frames, stereogram.FillBlandAndWhite)
+			src, err = stereogram.NewRandomPixelsSource(instructions.ResultingDimensions.Period, instructions.ResultingDimensions.Height, instructions.ResultingDimensions.Frames, stereogram.FillBlandAndWhite, !fixNoise)
 		default:
 			err = fmt.Errorf("unrecognised type of generated color map: %v", colorData)
 		}
@@ -213,17 +221,45 @@ func loadDepth(instructions stereogram.TilingInstructions) (stereogram.Source[fl
 }
 
 func saveResult(frames []image.Image) error {
-	if len(frames) != 1 {
-		return errors.New("can only support 1 frame export at the moment")
+	switch filepath.Ext(outputPath) {
+	case ".png":
+		if len(frames) != 1 {
+			return fmt.Errorf("can only save single frame sterograms to .png but there were %d frames", frames)
+		}
+		return savePNG(frames[0])
+	case ".gif":
+		return saveGIF(frames, frameDelay)
+	default:
+		return fmt.Errorf("unrecognised output file type %s", filepath.Ext(outputPath))
+	}
+}
+
+func savePNG(frame image.Image) error {
+	f, err := os.Create(outputPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	err = png.Encode(f, frame)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func saveGIF(frames []image.Image, delay int) error {
+	g := &gif.GIF{}
+	for _, img := range frames {
+		bounds := img.Bounds()
+		paletted := image.NewPaletted(bounds, palette.Plan9)
+		draw.FloydSteinberg.Draw(paletted, bounds, img, image.Point{})
+		g.Image = append(g.Image, paletted)
+		g.Delay = append(g.Delay, delay)
 	}
 	f, err := os.Create(outputPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	err = png.Encode(f, frames[0])
-	if err != nil {
-		return err
-	}
-	return nil
+	return gif.EncodeAll(f, g)
 }

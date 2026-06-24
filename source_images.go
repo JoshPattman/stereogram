@@ -37,7 +37,7 @@ const (
 	FillBlandAndWhite
 )
 
-func NewRandomPixelsSource(dx, dy, dt int, fill RandomFillType) (Source[color.Color], error) {
+func NewRandomPixelsSource(dx, dy, dt int, fill RandomFillType, randomiseEachFrame bool) (Source[color.Color], error) {
 	if dx <= 0 || dy <= 0 {
 		return nil, ErrInvalidDimension
 	}
@@ -55,7 +55,11 @@ func NewRandomPixelsSource(dx, dy, dt int, fill RandomFillType) (Source[color.Co
 		case FillBlandAndWhite:
 			f = randomBWColor
 		}
-		imgs[i] = fillImage(dx, dy, f)
+		if !randomiseEachFrame && i > 0 {
+			imgs[i] = imgs[0]
+		} else {
+			imgs[i] = fillImage(dx, dy, f)
+		}
 	}
 	return NewImagesSource(imgs...)
 }

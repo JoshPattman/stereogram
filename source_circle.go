@@ -1,6 +1,8 @@
 package stereogram
 
-import "math"
+import (
+	"math"
+)
 
 func NewCircleSource(x, y, t int) Source[float64] {
 	return &circleSource{x, y, t}
@@ -15,11 +17,11 @@ type circleSource struct {
 func (s *circleSource) At(x, y, t int) (float64, error) {
 	cx := s.dx / 2
 	cy := s.dy / 2
-	ct := s.dt / 2
 
-	dist := math.Sqrt(float64((x-cx)*(x-cx) + (y-cy)*(y-cy) + (t-ct)*(t-ct)))
+	dist := math.Sqrt(float64((x-cx)*(x-cx) + (y-cy)*(y-cy)))
 	edgeDist := min(cx, cy)
-	if dist/float64(edgeDist) < 0.5 {
+
+	if dist/float64(edgeDist) < 0.5*float64(t)/float64(s.dt) {
 		return 1, nil
 	} else {
 		return 0, nil
